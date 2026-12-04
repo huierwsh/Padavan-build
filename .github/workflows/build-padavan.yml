@@ -1,0 +1,117 @@
+name: Build MI-NANO (padavan-ng)
+
+# 方案：TW641/padavan-ng（3.4 树，目前在维护的版本）+ 官方预构建容器镜像
+# 编小米路由青春版 MI-NANO（MT7628 / 16MB NOR / 64MB RAM），**AP 模式专用**。
+#
+# 产物两份：Actions artifact（含日志，方便排错）+ GitHub Release（方便直接下载刷机）
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  SOURCE_REPO: https://github.com/TW641/padavan-ng
+  SOURCE_BRANCH: master
+  TOOLCHAIN_URL: https://gitlab.com/api/v4/projects/hadzhioglu%2Fpadavan-ng/packages/generic/toolchain/latest/toolchain.tzst
+
+jobs:
+  build:
+    name: Build MI-NANO
+    runs-on: ubuntu-24.04
+    container: registry.gitlab.com/hadzhioglu/padavan-ng
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Install dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            autoconf automake autopoint bison build-essential ca-certificates cmake cpio \
+            curl fakeroot flex gawk gettext git gperf help2man jq libgmp3-dev libltdl-dev \
+            libmpc-dev libmpfr-dev libncurses5-dev libssl-dev libtool libtool-bin \
+            pkg-config python3 python3-docutils texinfo unzip vim-common xz-utils zip \
+            zlib1g-dev zstd
+          echo "BUILD_DATE=$(TZ='Asia/Shanghai' date +%Y%m%d)" >> $GITHUB_ENV
+
+      - name: Fetch source and toolchain
+        run: |
+          set -e
+          git clone --depth 1 -b "$SOURCE_BRANCH" "$SOURCE_REPO" padavan-ng
+          curl -fsSL "$TOOLCHAIN_URL" | tar -C padavan-ng --zstd -xf -
+          ls padavan-ng/toolchain/out/bin | head -3
+
+      - name: Select MI-NANO config (AP 精简)
+        run: |
+          set -e
+          cd padavan-ng/trunk
+          cp configs/templates/xiaomi/mi-nano.config .config
+
+          # AP 模式下用不上的一律关掉：
+          #   CIFS/SMB 客户端、tcpdump 抓包
+          #   OPENVPN / EOIP / EAP_PEAP：只有当网关拨号或连企业 WiFi 才用
+          #   DNSCRYPT / DOH / STUBBY / QUIC：加密 DNS，AP 不对外提供 DNS
+          #   DDNS_SSL / XUPNPD（UPnP）/ WPAD（代理自动发现）/ SHORTCUT_FE（小米快捷连）
+          #   SFTP / OPENSSL_EXE：传文件工具与 openssl 命令行，库本身保留（后台 https 要用）
+          #   IMQ / IFB：QoS 虚拟网卡，二层转发时挂不到真正的瓶颈点
+          for k in CIFS TCPDUMP OPENVPN EOIP EAP_PEAP DNSCRYPT DOH STUBBY QUIC \
+                   DDNS_SSL XUPNPD WPAD SHORTCUT_FE SFTP OPENSSL_EXE IMQ IFB; do
+            sed -i "s/^CONFIG_FIRMWARE_INCLUDE_${k}=y/#CONFIG_FIRMWARE_INCLUDE_${k}=y/" .config
+          done
+
+          # 语言只要中文：先把所有 LANG_* 全关，再单独开简中
+          sed -i 's/^CONFIG_FIRMWARE_INCLUDE_LANG_\([A-Z]*\)=y/#CONFIG_FIRMWARE_INCLUDE_LANG_\1=y/' .config
+          if grep -q 'FIRMWARE_INCLUDE_LANG_CN' .config; then
+            sed -i 's/^#CONFIG_FIRMWARE_INCLUDE_LANG_CN=y$/CONFIG_FIRMWARE_INCLUDE_LANG_CN=y/' .config
+          else
+            echo 'CONFIG_FIRMWARE_INCLUDE_LANG_CN=y' >> .config
+          fi
+
+          echo "---- 仍然开启的可选组件 ----"
+          grep -E '^CONFIG_FIRMWARE_INCLUDE_[A-Z0-9_]+=y' .config | sed 's/^/  /'
+          echo "---- 关键项 ----"
+          grep -E '^CONFIG_(VENDOR|PRODUCT|FIRMWARE_PRODUCT_ID)' .config
+
+      - name: Build firmware
+        run: |
+          set -o pipefail
+          cd padavan-ng/trunk
+          ./clear_tree.sh > /dev/null 2>&1 || true
+          ./build_firmware.sh 2>&1 | tee build.log
+          ls -l images/
+
+      - name: Upload firmware
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MI-NANO-${{ env.BUILD_DATE }}-${{ job.status }}
+          path: padavan-ng/trunk/images/*.trx
+          if-no-files-found: ignore
+
+      - name: Upload build log
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log-${{ env.BUILD_DATE }}-${{ job.status }}
+          path: padavan-ng/trunk/build.log
+          if-no-files-found: ignore
+
+      # 容器里没有 checkout 仓库，release 靠 github 上下文，不需要工作区文件
+      - name: Publish release
+        if: success()
+        uses: ncipollo/release-action@v1
+        with:
+          commit: ${{ github.sha }}
+          tag: mi-nano-${{ env.BUILD_DATE }}-${{ github.run_number }}
+          name: MI-NANO ${{ env.BUILD_DATE }} AP
+          body: |
+            MI-NANO（小米路由青春版，MT7628 / 16MB NOR / 64MB RAM）
+
+            AP 模式精简版：仅简体中文，保留 SSH / https 后台 / SFE 快转 / ZRAM / curl / ipset。
+            已剔除：OpenVPN、EoIP、企业级 WiFi 认证、dnscrypt/DOH/stubby/QUIC、DDNS、UPnP、WPAD、小米快捷连、SFTP、openssl 命令行、CIFS、tcpdump、QoS（IMQ+IFB）。
+          artifacts: padavan-ng/trunk/images/*.trx
+          allowUpdates: true
+          omitBodyDuringUpdate: true
