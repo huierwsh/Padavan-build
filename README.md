@@ -4,8 +4,6 @@
 
 仓库里只有 `.github/workflows/build-padavan.yml` 一个文件，源码和工具链都在运行时拉取，不存副本。
 
-> 本仓库是 2026-12-04 新建的**独立仓库**，与旧仓库 `huierwsh/Padavan-old`（fork 自 `chongshengB/Padavan-build`）无 fork 关系。历史发布已全部搬至本仓库 Releases。
-
 ## 怎么出固件
 
 1. Actions → `Build MI-NANO (padavan-ng)` → 右上角 **Run workflow**，分支 `main`
@@ -63,6 +61,5 @@ MT7628 的无线驱动是 MTK 闭源二进制，按 3.4 内核 ABI 编译，无�
 
 ## 相关仓库
 
-- `huierwsh/Padavan-old`：本仓库的前身（fork 自 `chongshengB/Padavan-build`），只读归档，保留旧提交演进史与 Actions 日志；今后不再发布
 - `huierwsh/padavan`：小睿 M1（RT-N56UB1-M1 / MT7621 / 4.4 内核）流水线，另一个独立项目
 - `TW641/padavan-ng`：本仓库固件源码上游
