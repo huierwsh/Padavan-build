@@ -1,4 +1,4 @@
-# Padavan-mi-nano
+# Padavan-build
 
 小米路由器青春版（MI-NANO / MT7628 / 16MB NOR / 64MB RAM）的 Padavan 固件自动编译仓库，**AP（无线接入点）专用精简版**。
 
